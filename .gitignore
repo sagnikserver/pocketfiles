@@ -1,0 +1,28 @@
+# Gradle & Android Studio
+.gradle/
+build/
+app/build/
+*/build/
+.idea/
+*.iml
+.DS_Store
+captures/
+.navigation/
+.externalNativeBuild/
+.cxx/
+
+# Local machine SDK & signing secrets - NEVER commit
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+local-signing/
+
+# Build outputs
+*.apk
+*.ap_
+*.aab
+*.dex

@@ -1,0 +1,134 @@
+name: Build and Publish Signed Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Version name (e.g. 1.0.0)"
+        required: true
+        default: "1.0.0"
+      version_code:
+        description: "Monotonically increasing integer versionCode (e.g. 1, 2, 3)"
+        required: true
+        default: "1"
+      release_notes:
+        description: "Release notes shown to users in GitHub and in-app updater"
+        required: false
+        default: "Bug fixes and improvements."
+      releases_repo:
+        description: "Optional separate public owner/repo for APK releases (leave blank to publish to this repo)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Decode release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "ERROR: ANDROID_KEYSTORE_BASE64 secret is not configured." >&2
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release-keystore.jks"
+
+      - name: Build signed release APK
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease \
+            -PversionCode="${{ inputs.version_code }}" \
+            -PversionName="${{ inputs.version_name }}" \
+            --no-daemon
+
+      - name: Prepare release artifacts and version.json
+        id: prep
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          TAG="v${{ inputs.version_name }}"
+          TARGET_REPO="${{ inputs.releases_repo }}"
+          if [ -z "$TARGET_REPO" ]; then
+            TARGET_REPO="${{ github.repository }}"
+          fi
+
+          APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$APK_SRC" ] || [ ! -f "$APK_SRC" ]; then
+            echo "ERROR: Signed release APK not found." >&2
+            exit 1
+          fi
+
+          mkdir -p "${{ runner.temp }}/release_dist"
+          APK_NAME="pocketfiles-v${{ inputs.version_name }}-release.apk"
+          APK_DEST="${{ runner.temp }}/release_dist/${APK_NAME}"
+          cp "$APK_SRC" "$APK_DEST"
+
+          APK_SHA256=$(sha256sum "$APK_DEST" | awk '{print $1}')
+          APK_SIZE=$(wc -c < "$APK_DEST" | tr -d ' ')
+          APK_URL="https://github.com/${TARGET_REPO}/releases/download/${TAG}/${APK_NAME}"
+
+          python3 - <<PY > "${{ runner.temp }}/release_dist/version.json"
+          import json, os
+          manifest = {
+              "packageName": "com.pocketfiles.explorer",
+              "versionCode": int("${{ inputs.version_code }}"),
+              "versionName": "${{ inputs.version_name }}",
+              "apkName": "${APK_NAME}",
+              "apkUrl": "${APK_URL}",
+              "apkSha256": "${APK_SHA256}",
+              "apkSizeBytes": int("${APK_SIZE}"),
+              "releaseNotes": os.environ.get("RELEASE_NOTES", "")
+          }
+          print(json.dumps(manifest, indent=2))
+          PY
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "target_repo=${TARGET_REPO}" >> "$GITHUB_OUTPUT"
+          echo "apk_dest=${APK_DEST}" >> "$GITHUB_OUTPUT"
+          echo "version_json=${{ runner.temp }}/release_dist/version.json" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ inputs.releases_repo != '' && secrets.RELEASES_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          TAG="${{ steps.prep.outputs.tag }}"
+          REPO="${{ steps.prep.outputs.target_repo }}"
+          if [ -z "$GH_TOKEN" ]; then
+            echo "ERROR: Missing token for ${REPO}. Set RELEASES_REPO_TOKEN when publishing to a separate repo." >&2
+            exit 1
+          fi
+          gh release create "$TAG" \
+            "${{ steps.prep.outputs.apk_dest }}" \
+            "${{ steps.prep.outputs.version_json }}" \
+            --repo "$REPO" \
+            --title "PocketFiles ${TAG}" \
+            --notes "$RELEASE_NOTES"
+
+      - name: Clean temporary keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/release-keystore.jks"
