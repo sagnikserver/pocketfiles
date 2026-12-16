@@ -15,6 +15,34 @@ enum class FileCategory(val title: String) {
     AUDIO("Audio"), DOCUMENTS("Documents"), ZIP("ZIP archives"), SEARCH("Search")
 }
 
+// The category list and the storage summary share these MIME rules.
+internal enum class IndexedCategory(
+    val category: FileCategory,
+    private vararg val types: String
+) {
+    IMAGES(FileCategory.IMAGES, "image/%"),
+    VIDEOS(FileCategory.VIDEOS, "video/%"),
+    AUDIO(FileCategory.AUDIO, "audio/%"),
+    DOCUMENTS(FileCategory.DOCUMENTS, "text/%", "application/pdf",
+        "application/vnd.openxmlformats-officedocument.%", "application/vnd.oasis.opendocument.%",
+        "application/vnd.ms-%", "application/msword"),
+    ZIP(FileCategory.ZIP, "application/zip");
+
+    val selection = types.joinToString(" OR ") { "mime_type LIKE '$it'" } +
+        if (category == FileCategory.ZIP) " OR _display_name LIKE '%.zip'" else ""
+
+    private val prefixes = types.filter { it.endsWith('%') }.map { it.dropLast(1) }
+    private val exact = types.filterNot { it.endsWith('%') }
+
+    fun matches(mime: String, name: String): Boolean =
+        prefixes.any { mime.startsWith(it, ignoreCase = true) } ||
+            exact.any { mime.equals(it, ignoreCase = true) } ||
+            (category == FileCategory.ZIP && name.endsWith(".zip", ignoreCase = true))
+}
+
+internal fun visibleIndexPath(path: String, root: String): Boolean =
+    path.startsWith(root) && "/../" !in path && !path.contains("/.PocketFilesTrash-", ignoreCase = true)
+
 internal fun literalPattern(input: String): String =
     "%" + input.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
@@ -30,18 +58,12 @@ suspend fun LocalFileRepository.indexedFiles(
     val root = internalStorageRootPath() + "/"
     val args = mutableListOf("$root%")
     val filter = when (category) {
-        FileCategory.IMAGES -> "mime_type LIKE 'image/%'"
-        FileCategory.VIDEOS -> "mime_type LIKE 'video/%'"
-        FileCategory.AUDIO -> "mime_type LIKE 'audio/%'"
-        FileCategory.ZIP -> "_display_name LIKE '%.zip' OR mime_type = 'application/zip'"
-        FileCategory.DOCUMENTS -> "mime_type LIKE 'text/%' OR mime_type = 'application/pdf' OR " +
-            "mime_type LIKE 'application/vnd.openxmlformats-officedocument.%' OR " +
-            "mime_type LIKE 'application/vnd.oasis.opendocument.%' OR mime_type LIKE 'application/vnd.ms-%' OR mime_type = 'application/msword'"
         FileCategory.SEARCH -> {
             args.add(literalPattern(query))
             "_display_name LIKE ? ESCAPE '\\'"
         }
         FileCategory.DOWNLOADS -> error("Downloads is a directory")
+        else -> IndexedCategory.entries.first { it.category == category }.selection
     }
     try {
         val files = ArrayList<FileEntry>()
@@ -53,8 +75,7 @@ suspend fun LocalFileRepository.indexedFiles(
             while (cursor.moveToNext()) {
                 coroutineContext.ensureActive()
                 val path = cursor.getString(0) ?: continue
-                if (!path.startsWith(root) || "/../" in path) continue
-                if (path.contains("/.PocketFilesTrash-", ignoreCase = true)) continue
+                if (!visibleIndexPath(path, root)) continue
                 val file = File(path)
                 files.add(FileEntry(
                     documentId = path, uriString = Uri.fromFile(file).toString(), name = file.name,

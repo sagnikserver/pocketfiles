@@ -1,6 +1,17 @@
 package com.pocketfiles.explorer.ui
 
 import android.os.Environment
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.pocketfiles.explorer.data.IndexedCategory
+import com.pocketfiles.explorer.data.categorySizeLabel
+import com.pocketfiles.explorer.data.downloadsUsage
+import com.pocketfiles.explorer.data.indexedUsage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import java.io.File
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,12 +62,50 @@ private fun BadgeIcon(icon: ImageVector, tint: Color) {
 }
 
 @Composable
+private fun rememberCategoryUsage(hasAccess: Boolean): Map<FileCategory, Long> {
+    val resolver = LocalContext.current.contentResolver
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val usage by produceState(emptyMap<FileCategory, Long>(), hasAccess, lifecycle) {
+        if (!hasAccess) {
+            value = emptyMap()
+            return@produceState
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val root = Environment.getExternalStorageDirectory()
+            // Publish independently so a large Downloads folder doesn't delay the other cards.
+            launch {
+                val totals = try {
+                    withContext(Dispatchers.IO) { indexedUsage(resolver, root.absolutePath) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    IndexedCategory.entries.associate { it.category to -1L }
+                }
+                value = value + totals
+            }
+            launch {
+                val bytes = try {
+                    withContext(Dispatchers.IO) { downloadsUsage(File(root, Environment.DIRECTORY_DOWNLOADS)) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    -1L
+                }
+                value = value + (FileCategory.DOWNLOADS to bytes)
+            }
+        }
+    }
+    return usage
+}
+
+@Composable
 internal fun BrowseHome(
     hasAccess: Boolean, folders: List<GrantedFolder>,
     onStorage: () -> Unit, onCategory: (FileCategory) -> Unit, onTrash: () -> Unit, onAdd: () -> Unit,
     onOpen: (GrantedFolder) -> Unit, onForget: (GrantedFolder) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val usage = rememberCategoryUsage(hasAccess)
     val capacity by produceState<Pair<Long, Long>?>(null, hasAccess) {
         value = if (!hasAccess) null else withContext(Dispatchers.IO) {
             val root = Environment.getExternalStorageDirectory()
@@ -90,7 +139,19 @@ internal fun BrowseHome(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                                 FileBadge(category)
-                                Text(category.title, style = MaterialTheme.typography.labelLarge)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(category.title, style = MaterialTheme.typography.labelLarge)
+                                    val bytes = usage[category]
+                                    Text(
+                                        text = when {
+                                            !hasAccess -> "Allow access"
+                                            bytes == null -> "Calculating…"
+                                            else -> categorySizeLabel(bytes)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
