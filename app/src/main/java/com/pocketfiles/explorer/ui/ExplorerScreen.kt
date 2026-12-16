@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -35,8 +34,6 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -56,6 +53,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.pocketfiles.explorer.data.FileCategory
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +80,7 @@ fun ExplorerScreen(
     state: MainUiState,
     snackbarHostState: SnackbarHostState,
     onOpenInternalStorage: () -> Unit,
+    onCategory: (FileCategory) -> Unit,
     onAddFolder: () -> Unit,
     onOpenGrantedFolder: (GrantedFolder) -> Unit,
     onForgetGrantedFolder: (GrantedFolder) -> Unit,
@@ -154,11 +157,14 @@ fun ExplorerScreen(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                             }
+                        } else {
+                            Icon(AppIcons.Folder, null, Modifier.padding(start = 12.dp).size(32.dp),
+                                tint = MaterialTheme.colorScheme.primary)
                         }
                     },
                     actions = {
                         if (inFolder) {
-                            IconButton(onClick = { onToggleSearch(!state.searchActive) }) {
+                            if (state.category != FileCategory.SEARCH) IconButton(onClick = { onToggleSearch(!state.searchActive) }) {
                                 Icon(Icons.Filled.Search, contentDescription = "Search folder")
                             }
                             Box {
@@ -184,7 +190,7 @@ fun ExplorerScreen(
                                 Icon(Icons.Filled.Info, contentDescription = "Folder access help")
                             }
                         }
-                        IconButton(onClick = onOpenSettings) {
+                        if (!inFolder) IconButton(onClick = onOpenSettings) {
                             Icon(Icons.Filled.Settings, contentDescription = "Settings")
                         }
                     }
@@ -196,10 +202,6 @@ fun ExplorerScreen(
                 if (inFolder && state.isCurrentFolderWritable && state.folderError == null) {
                     FloatingActionButton(onClick = onCreateFolderClick) {
                         Icon(AppIcons.CreateNewFolder, contentDescription = "Create folder")
-                    }
-                } else if (!inFolder) {
-                    FloatingActionButton(onClick = onAddFolder) {
-                        Icon(Icons.Filled.Add, contentDescription = "Add folder")
                     }
                 }
             }
@@ -249,28 +251,20 @@ fun ExplorerScreen(
                 .padding(innerPadding)
         ) {
             if (!inFolder) {
-                GrantedFoldersHome(
-                    hasAllFilesAccess = state.hasAllFilesAccess,
-                    folders = state.grantedFolders,
-                    onOpenInternalStorage = onOpenInternalStorage,
-                    onAddFolder = onAddFolder,
-                    onOpenFolder = onOpenGrantedFolder,
-                    onForgetFolder = onForgetGrantedFolder,
-                    onShowHelp = onShowRestrictionsHelp
-                )
+                BrowseHome(state.hasAllFilesAccess, state.grantedFolders, onOpenInternalStorage,
+                    onCategory, onAddFolder, onOpenGrantedFolder, onForgetGrantedFolder)
             } else {
-                BreadcrumbBar(
-                    breadcrumbs = state.breadcrumbs,
-                    onHomeClick = onNavigateHome,
-                    onSegmentClick = onNavigateBreadcrumb
-                )
-                HorizontalDivider()
-
-                if (state.searchActive) {
+                if (state.category == null) {
+                    BreadcrumbBar(state.breadcrumbs, onNavigateHome, onNavigateBreadcrumb)
+                }
+                if (state.searchActive && !inSelectionMode) {
+                    val focus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { focus.requestFocus() }
                     OutlinedTextField(
                         value = state.searchQuery,
                         onValueChange = onSearchQueryChange,
-                        placeholder = { Text("Search in this folder...") },
+                        shape = CircleShape,
+                        placeholder = { Text(if (state.category == FileCategory.SEARCH) "Search files" else "Search here") },
                         singleLine = true,
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         trailingIcon = {
@@ -288,6 +282,7 @@ fun ExplorerScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(focus)
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
@@ -320,7 +315,11 @@ fun ExplorerScreen(
                                 text = if (state.searchQuery.isNotBlank()) {
                                     "No items match \"${state.searchQuery}\"."
                                 } else {
-                                    "This folder is empty."
+                                    when (state.category) {
+                                        FileCategory.SEARCH -> "Search indexed files in internal storage by name."
+                                        null -> "This folder is empty."
+                                        else -> "No indexed files here. You can also browse Internal storage."
+                                    }
                                 },
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -336,6 +335,7 @@ fun ExplorerScreen(
                                 val selected = entry.documentId in state.selectedIds
                                 FileEntryRow(
                                     entry = entry,
+                                    showParent = state.category != null,
                                     inSelectionMode = inSelectionMode,
                                     isSelected = selected,
                                     onTap = { onEntryTap(entry) },
@@ -359,177 +359,6 @@ fun ExplorerScreen(
 }
 
 @Composable
-private fun GrantedFoldersHome(
-    hasAllFilesAccess: Boolean,
-    folders: List<GrantedFolder>,
-    onOpenInternalStorage: () -> Unit,
-    onAddFolder: () -> Unit,
-    onOpenFolder: (GrantedFolder) -> Unit,
-    onForgetFolder: (GrantedFolder) -> Unit,
-    onShowHelp: () -> Unit
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenInternalStorage)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = AppIcons.Folder,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = if (hasAllFilesAccess) "Internal Storage" else "Internal Storage (All files access)",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                    Text(
-                        text = if (hasAllFilesAccess) {
-                            "All files access is enabled. Tap here to browse Internal Storage, Downloads, Documents, and more."
-                        } else {
-                            "Android blocks the folder picker from opening the Internal Storage root or Downloads root. Enable All files access to browse Internal Storage directly, or grant individual subfolders below."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (hasAllFilesAccess) {
-                            Button(onClick = onOpenInternalStorage) {
-                                Text("Browse Internal Storage")
-                            }
-                        } else {
-                            Button(onClick = onOpenInternalStorage) {
-                                Text("Enable All files access")
-                            }
-                        }
-                        TextButton(onClick = onShowHelp) {
-                            Text("Folder rules")
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Remembered folders (System Picker)",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                TextButton(onClick = onAddFolder) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Add folder")
-                }
-            }
-        }
-
-        if (folders.isEmpty()) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "No folders added yet",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = "Tap \"Grant folder access\" or the + button to choose a folder (for example, a folder in Documents, Downloads, or an SD card).",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        } else {
-            items(folders, key = { it.uriString }) { folder ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenFolder(folder) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Folder,
-                            contentDescription = null,
-                            tint = if (folder.isAccessible) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.error
-                            },
-                            modifier = Modifier.size(32.dp)
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = folder.label,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = when {
-                                    !folder.isAccessible -> "Access unavailable — tap to inspect or re-grant"
-                                    !folder.isWritable -> "Read-only access"
-                                    else -> "Read & write access"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (folder.isAccessible) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.error
-                                }
-                            )
-                        }
-                        IconButton(onClick = { onForgetFolder(folder) }) {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = "Remove remembered folder",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun BreadcrumbBar(
     breadcrumbs: List<BreadcrumbSegment>,
     onHomeClick: () -> Unit,
@@ -544,7 +373,7 @@ private fun BreadcrumbBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "Folders",
+            text = "Home",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier
@@ -553,7 +382,7 @@ private fun BreadcrumbBar(
         )
         breadcrumbs.forEachIndexed { idx, seg ->
             Text(
-                text = " / ",
+                text = "  ›  ",
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             val isLast = idx == breadcrumbs.lastIndex
@@ -577,6 +406,7 @@ private fun BreadcrumbBar(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileEntryRow(
+    showParent: Boolean,
     entry: FileEntry,
     inSelectionMode: Boolean,
     isSelected: Boolean,
@@ -618,23 +448,14 @@ private fun FileEntryRow(
             Spacer(Modifier.width(6.dp))
         }
 
-        val icon = when {
-            entry.isDirectory -> AppIcons.Folder
-            entry.isZip -> AppIcons.FolderZip
-            else -> AppIcons.InsertDriveFile
+        val category = when {
+            entry.isZip -> FileCategory.ZIP
+            entry.mimeType.startsWith("image/") -> FileCategory.IMAGES
+            entry.mimeType.startsWith("audio/") -> FileCategory.AUDIO
+            entry.mimeType.startsWith("video/") -> FileCategory.VIDEOS
+            else -> null
         }
-        val iconTint = when {
-            entry.isDirectory -> MaterialTheme.colorScheme.primary
-            entry.isZip -> MaterialTheme.colorScheme.secondary
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
-        }
-
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = iconTint,
-            modifier = Modifier.size(32.dp)
-        )
+        FileBadge(category, folder = entry.isDirectory)
         Spacer(Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
@@ -644,15 +465,18 @@ private fun FileEntryRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            val meta = buildString {
-                append(FileFormatters.describeType(entry))
-                if (!entry.isDirectory) {
-                    append(" • ")
-                    append(FileFormatters.formatSize(entry.sizeBytes))
-                }
-                if (entry.lastModifiedMs > 0L) {
-                    append(" • ")
-                    append(FileFormatters.formatDate(entry.lastModifiedMs))
+            val meta = remember(entry, showParent) {
+                buildString {
+                    if (showParent) append(entry.documentId.substringBeforeLast('/').substringAfterLast('/'))
+                    else append(FileFormatters.describeType(entry))
+                    if (!entry.isDirectory) {
+                        append(" • ")
+                        append(FileFormatters.formatSize(entry.sizeBytes))
+                    }
+                    if (entry.lastModifiedMs > 0L) {
+                        append(" • ")
+                        append(FileFormatters.formatDate(entry.lastModifiedMs))
+                    }
                 }
             }
             Text(

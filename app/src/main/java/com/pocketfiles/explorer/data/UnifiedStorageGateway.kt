@@ -356,7 +356,7 @@ class UnifiedStorageGateway(
 
         val items = ArrayList<ZipInputItem>()
         try {
-            for (entry in selectedEntries) {
+            for (entry in uniqueZipRoots(selectedEntries)) {
                 collectZipItemsAcrossBackends(sourceTreeKey, entry, "", items, isCancelled)
             }
         } catch (e: Exception) {
@@ -367,6 +367,9 @@ class UnifiedStorageGateway(
 
         val sink: ZipArchiveOutputSink = if (isLocalTree(destTreeKey)) {
             val targetFile = File(destFolderDocId, finalName)
+            if (overwriteEntry != null && selectedEntries.any { it.isLocal && it.documentId == overwriteEntry.documentId }) {
+                return@withContext ZipOpResult.Error("Choose a ZIP name different from the source file.")
+            }
             if (overwriteEntry != null && overwriteEntry.isDirectory) {
                 targetFile.deleteRecursively()
             }
@@ -426,7 +429,14 @@ class UnifiedStorageGateway(
             outputSink = sink,
             onProgress = onProgress,
             isCancelled = isCancelled
-        )
+        ).also { result ->
+            if (result is ZipOpResult.Success && isLocalTree(destTreeKey)) {
+                val path = File(destFolderDocId, finalName).absolutePath
+                runCatching {
+                    android.media.MediaScannerConnection.scanFile(context, arrayOf(path), arrayOf("application/zip"), null)
+                }
+            }
+        }
     }
 
     suspend fun extractZipToFolder(

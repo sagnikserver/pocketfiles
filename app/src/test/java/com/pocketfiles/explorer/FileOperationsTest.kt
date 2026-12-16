@@ -5,10 +5,28 @@ import com.pocketfiles.explorer.data.FileEntry
 import com.pocketfiles.explorer.data.FileFormatters
 import com.pocketfiles.explorer.data.FileSorter
 import com.pocketfiles.explorer.data.SortField
+import com.pocketfiles.explorer.data.uniqueZipRoots
+import com.pocketfiles.explorer.data.literalPattern
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class FileOperationsTest {
+    @Test
+    fun categorySelection_keepsBothSourcesWhenNamesCollide() {
+        val sources = listOf(
+            file("photo.jpg", 12, 1).copy(documentId = "/A/photo.jpg"),
+            file("Photo.jpg", 10, 2).copy(documentId = "/B/Photo.jpg"),
+            file("photo.jpg", 16, 3).copy(documentId = "/C/photo.jpg")
+        )
+        val roots = uniqueZipRoots(sources)
+        assertEquals(listOf("photo.jpg", "Photo (1).jpg", "photo (2).jpg"), roots.map { it.name })
+        assertEquals(sources.map { it.documentId }, roots.map { it.documentId })
+    }
+
+    @Test
+    fun fileSearch_treatsWildcardCharactersAsLiteralText() {
+        assertEquals("%50\\%\\_off%", literalPattern(" 50%_off "))
+    }
 
     @Test
     fun duplicateNameResolver_generatesUniqueNamesCaseInsensitively() {

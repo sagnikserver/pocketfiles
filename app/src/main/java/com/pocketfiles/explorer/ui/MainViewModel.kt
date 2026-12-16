@@ -2,6 +2,13 @@ package com.pocketfiles.explorer.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.Environment
+import com.pocketfiles.explorer.data.FileCategory
+import com.pocketfiles.explorer.data.indexedFiles
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pocketfiles.explorer.data.AppPreferences
@@ -94,6 +101,7 @@ data class MainUiState(
     val grantedFolders: List<GrantedFolder> = emptyList(),
     val currentTreeUri: String? = null,
     val breadcrumbs: List<BreadcrumbSegment> = emptyList(),
+    val category: FileCategory? = null,
     val rawEntries: List<FileEntry> = emptyList(),
     val visibleEntries: List<FileEntry> = emptyList(),
     val isCurrentFolderWritable: Boolean = true,
@@ -141,6 +149,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
+    private var previewJob: Job? = null
+    private var listingJob: Job? = null
     private var activeBackgroundJob: Job? = null
     private var cancelFlag = AtomicBoolean(false)
     private var pendingConflictDeferred: CompletableDeferred<ConflictDecision>? = null
@@ -181,11 +191,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onStorageAccessResult() {
+    fun onStorageAccessResult(category: FileCategory?) {
         refreshStorageAccess()
         val state = _uiState.value
         if (!state.hasAllFilesAccess || state.screen !is ActiveScreen.Explorer) return
-        if (state.folderPicker != null) openPickerInternalStorage() else openInternalStorage()
+        when {
+            state.folderPicker != null -> openPickerInternalStorage()
+            category != null -> openCategory(category)
+            else -> openInternalStorage()
+        }
     }
 
     fun buildAllFilesAccessIntent() = gateway.buildAllFilesAccessIntent()
@@ -271,6 +285,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun navigateUpOrHome(): Boolean {
         val state = _uiState.value
+        if (state.screen is ActiveScreen.ZipViewer) {
+            closeZipViewer()
+            return true
+        }
         if (state.screen !is ActiveScreen.Explorer) {
             _uiState.update { it.copy(screen = ActiveScreen.Explorer) }
             return true
@@ -294,11 +312,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return false
     }
 
+    fun openCategory(category: FileCategory) {
+        val root = gateway.internalStorageRootPath()
+        if (category == FileCategory.DOWNLOADS) {
+            val path = File(root, Environment.DIRECTORY_DOWNLOADS).absolutePath
+            loadDirectory(LocalFileRepository.LOCAL_TREE_ID, listOf(
+                BreadcrumbSegment(root, root, "Internal storage"),
+                BreadcrumbSegment(path, path, category.title)
+            ))
+        } else {
+            loadDirectory(LocalFileRepository.LOCAL_TREE_ID, listOf(BreadcrumbSegment(root, root, category.title)), category)
+        }
+    }
+
     fun navigateHome() {
+        listingJob?.cancel()
         _uiState.update {
             it.copy(
                 currentTreeUri = null,
                 breadcrumbs = emptyList(),
+                category = null,
+                isLoadingFolder = false,
                 rawEntries = emptyList(),
                 visibleEntries = emptyList(),
                 folderError = null,
@@ -317,113 +351,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val crumbs = _uiState.value.breadcrumbs
         if (crumbs.isEmpty()) return
-        loadDirectory(treeKey, crumbs)
+        val state = _uiState.value
+        loadDirectory(treeKey, crumbs, state.category, state.searchQuery, state.searchActive)
     }
 
-    private fun loadDirectory(treeKey: String, breadcrumbs: List<BreadcrumbSegment>) {
-        val target = breadcrumbs.last()
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    currentTreeUri = treeKey,
-                    breadcrumbs = breadcrumbs,
-                    isLoadingFolder = true,
-                    folderError = null,
-                    selectedIds = emptySet(),
-                    searchQuery = ""
-                )
-            }
-            when (val result = gateway.listChildren(treeKey, target.documentId)) {
+    private fun loadDirectory(
+        treeKey: String, breadcrumbs: List<BreadcrumbSegment>, category: FileCategory? = null,
+        query: String = "", searching: Boolean = category == FileCategory.SEARCH
+    ) {
+        listingJob?.cancel()
+        _uiState.update {
+            it.copy(
+                currentTreeUri = treeKey, breadcrumbs = breadcrumbs, category = category,
+                isLoadingFolder = true, folderError = null, selectedIds = emptySet(),
+                rawEntries = emptyList(), visibleEntries = emptyList(), isCurrentFolderWritable = false,
+                searchQuery = query, searchActive = searching
+            )
+        }
+        val sort = _uiState.value
+        listingJob = viewModelScope.launch {
+            if (category == FileCategory.SEARCH && query.isNotBlank()) delay(250)
+            val result = if (category != null) localRepo.indexedFiles(getApplication(), category, query)
+                else gateway.listChildren(treeKey, breadcrumbs.last().documentId)
+            when (result) {
                 is FolderLoadResult.Success -> {
-                    _uiState.update { state ->
-                        state.copy(
-                            isLoadingFolder = false,
-                            rawEntries = result.entries,
-                            visibleEntries = applyFilterAndSort(
-                                result.entries,
-                                state.searchQuery,
-                                state.sortField,
-                                state.sortAscending
-                            ),
-                            isCurrentFolderWritable = result.isWritable,
-                            folderError = null
-                        )
+                    val sorted = withContext(Dispatchers.Default) {
+                        FileSorter.sort(result.entries, sort.sortField, sort.sortAscending)
+                    }
+                    _uiState.update {
+                        it.copy(isLoadingFolder = false, rawEntries = sorted,
+                            visibleEntries = if (category == FileCategory.SEARCH) sorted else filterFiles(sorted, it.searchQuery),
+                            isCurrentFolderWritable = result.isWritable)
                     }
                 }
-                is FolderLoadResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            isLoadingFolder = false,
-                            rawEntries = emptyList(),
-                            visibleEntries = emptyList(),
-                            folderError = result
-                        )
-                    }
+                is FolderLoadResult.Error -> _uiState.update {
+                    it.copy(isLoadingFolder = false, folderError = result)
                 }
             }
         }
     }
 
     fun toggleSearch(active: Boolean) {
-        _uiState.update { state ->
-            val query = if (active) state.searchQuery else ""
-            state.copy(
-                searchActive = active,
-                searchQuery = query,
-                visibleEntries = applyFilterAndSort(
-                    state.rawEntries,
-                    query,
-                    state.sortField,
-                    state.sortAscending
-                )
-            )
-        }
+        if (!active && _uiState.value.category == FileCategory.SEARCH) return navigateHome()
+        _uiState.update { it.copy(searchActive = active) }
+        if (!active) updateSearchQuery("")
     }
 
     fun updateSearchQuery(query: String) {
-        _uiState.update { state ->
-            state.copy(
-                searchQuery = query,
-                visibleEntries = applyFilterAndSort(
-                    state.rawEntries,
-                    query,
-                    state.sortField,
-                    state.sortAscending
-                )
-            )
+        val state = _uiState.value
+        if (state.category == FileCategory.SEARCH) {
+            loadDirectory(LocalFileRepository.LOCAL_TREE_ID, state.breadcrumbs, state.category, query)
+        } else {
+            _uiState.update { it.copy(searchQuery = query, visibleEntries = filterFiles(it.rawEntries, query)) }
         }
     }
 
     fun setSort(field: SortField, ascending: Boolean) {
         prefs.setSortField(field)
         prefs.setSortAscending(ascending)
-        _uiState.update { state ->
-            state.copy(
-                sortField = field,
-                sortAscending = ascending,
-                visibleEntries = applyFilterAndSort(
-                    state.rawEntries,
-                    state.searchQuery,
-                    field,
-                    ascending
-                )
-            )
+        _uiState.update { it.copy(sortField = field, sortAscending = ascending) }
+        val state = _uiState.value
+        if (state.isLoadingFolder) return reloadCurrentDirectory()
+        listingJob?.cancel()
+        listingJob = viewModelScope.launch {
+            val sorted = withContext(Dispatchers.Default) { FileSorter.sort(state.rawEntries, field, ascending) }
+            _uiState.update {
+                it.copy(rawEntries = sorted,
+                    visibleEntries = if (it.category == FileCategory.SEARCH) sorted else filterFiles(sorted, it.searchQuery))
+            }
         }
     }
 
-    private fun applyFilterAndSort(
-        entries: List<FileEntry>,
-        query: String,
-        sortField: SortField,
-        ascending: Boolean
-    ): List<FileEntry> {
-        val filtered = if (query.isBlank()) {
-            entries
-        } else {
-            val q = query.trim()
-            entries.filter { it.name.contains(q, ignoreCase = true) }
-        }
-        return FileSorter.sort(filtered, sortField, ascending)
+    private fun filterFiles(entries: List<FileEntry>, query: String): List<FileEntry> {
+        val term = query.trim()
+        return if (term.isEmpty()) entries else entries.filter { it.name.contains(term, ignoreCase = true) }
     }
 
     fun onEntryTap(entry: FileEntry) {
@@ -524,7 +525,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val treeKey = _uiState.value.currentTreeUri ?: return
         val parentDocId = _uiState.value.breadcrumbs.lastOrNull()?.documentId ?: return
         viewModelScope.launch {
-            when (val res = gateway.renameEntry(treeKey, parentDocId, entry, newName)) {
+            val parent = if (entry.isLocal) File(entry.documentId).parent ?: return@launch else parentDocId
+            when (val res = gateway.renameEntry(treeKey, parent, entry, newName)) {
                 is SimpleOpResult.Success -> {
                     _uiState.update { it.copy(renameTarget = null, selectedIds = emptySet()) }
                     _events.tryEmit(UiEvent.ShowMessage(res.message))
@@ -585,7 +587,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentTree = state.currentTreeUri
         val currentCrumbs = state.breadcrumbs
 
-        if (currentTree != null && currentCrumbs.isNotEmpty()) {
+        if (state.category == null && currentTree != null && currentCrumbs.isNotEmpty()) {
             _uiState.update {
                 it.copy(
                     folderPicker = FolderPickerState(
@@ -941,8 +943,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 zipPreview = ZipPreviewState(isLoading = true, result = null)
             )
         }
-        viewModelScope.launch {
-            val preview = gateway.previewZip(entry) { false }
+        previewJob?.cancel()
+        previewJob = viewModelScope.launch {
+            val job = coroutineContext[Job]!!
+            val preview = gateway.previewZip(entry) { !job.isActive }
+            if (!job.isActive) return@launch
             _uiState.update {
                 it.copy(zipPreview = ZipPreviewState(isLoading = false, result = preview))
             }
@@ -950,6 +955,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeZipViewer() {
+        previewJob?.cancel()
         _uiState.update {
             it.copy(
                 screen = ActiveScreen.Explorer,

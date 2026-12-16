@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pocketfiles.explorer.ui.ActiveScreen
+import com.pocketfiles.explorer.data.FileCategory
 import com.pocketfiles.explorer.ui.ConflictDialog
 import com.pocketfiles.explorer.ui.CreateFolderDialog
 import com.pocketfiles.explorer.ui.CreateZipNameDialog
@@ -68,16 +69,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            var pendingCategory by rememberSaveable { mutableStateOf<FileCategory?>(null) }
             val allFilesSettingsLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.StartActivityForResult()
             ) {
-                viewModel.onStorageAccessResult()
+                viewModel.onStorageAccessResult(pendingCategory)
+                pendingCategory = null
             }
 
             val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions()
             ) {
-                viewModel.onStorageAccessResult()
+                viewModel.onStorageAccessResult(pendingCategory)
+                pendingCategory = null
             }
 
             var showStoragePrompt by rememberSaveable {
@@ -108,6 +112,7 @@ class MainActivity : ComponentActivity() {
                         // The device may restrict access to this settings screen.
                     }
                 }
+                pendingCategory = null
                 showStorageHelp = true
             }
 
@@ -186,6 +191,13 @@ class MainActivity : ComponentActivity() {
                                 if (state.hasAllFilesAccess) viewModel.openInternalStorage()
                                 else requestStorageAccess()
                             },
+                            onCategory = { category ->
+                                if (state.hasAllFilesAccess) viewModel.openCategory(category)
+                                else {
+                                    pendingCategory = category
+                                    requestStorageAccess()
+                                }
+                            },
                             onAddFolder = { folderPickerLauncher.launch(null) },
                             onOpenGrantedFolder = viewModel::openGrantedFolder,
                             onForgetGrantedFolder = viewModel::forgetGrantedFolder,
@@ -220,6 +232,7 @@ class MainActivity : ComponentActivity() {
                     }
                     is ActiveScreen.ZipViewer -> {
                         ZipViewerScreen(
+                            snackbarHostState = snackbarHostState,
                             zipName = screen.zipEntry.name,
                             previewState = state.zipPreview,
                             onBack = viewModel::closeZipViewer,

@@ -8,6 +8,18 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 object AppIcons {
+    val Download by lazy { glyph("Download", "M10 3h4v9h4l-6 6-6-6h4z M4 18h2v2h12v-2h2v4H4z") }
+    val Photo by lazy { glyph("Photo", "M4 3h16q2 0 2 2v14q0 2-2 2H4q-2 0-2-2V5q0-2 2-2z M4 18h16l-5-8-4 5-3-3z M6 8a2 2 0 1 0 4 0a2 2 0 1 0-4 0") }
+    val Video by lazy { glyph("Video", "M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2z M10 8v8l6-4z") }
+    val Music by lazy { glyph("Music", "M10 4l11-2v14a4 4 0 1 1-2-3.46V7L12 8.3V18a4 4 0 1 1-2-3.46z") }
+    val Phone by lazy { glyph("Phone", "M7 1h10q2 0 2 2v18q0 2-2 2H7q-2 0-2-2V3q0-2 2-2z M7 4v15h10V4z M10 20v1h4v-1z") }
+
+    private fun glyph(name: String, data: String) =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+            addPath(androidx.compose.ui.graphics.vector.PathParser().parsePathString(data).toNodes(),
+                pathFillType = PathFillType.EvenOdd, fill = SolidColor(Color.Black))
+        }.build()
+
 
     val Folder: ImageVector by lazy {
         vectorIcon("Folder") {

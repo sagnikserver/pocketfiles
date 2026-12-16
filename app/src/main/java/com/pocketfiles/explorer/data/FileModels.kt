@@ -120,6 +120,18 @@ object DuplicateNameResolver {
     }
 }
 
+// Multi-folder selections can contain different files with the same leaf name.
+internal fun uniqueZipRoots(entries: List<FileEntry>): List<FileEntry> {
+    val names = HashSet<String>()
+    return entries.map { entry ->
+        if (names.add(entry.name.lowercase(Locale.ROOT))) entry else {
+            val unique = DuplicateNameResolver.resolveUniqueName(entry.name, names, entry.isDirectory)
+            names.add(unique.lowercase(Locale.ROOT))
+            entry.copy(name = unique)
+        }
+    }
+}
+
 object FileSorter {
 
     fun sort(
@@ -133,15 +145,15 @@ object FileSorter {
         val dirFactor = if (ascending) 1 else -1
         val comparator = when (field) {
             SortField.NAME -> Comparator<FileEntry> { a, b ->
-                dirFactor * a.name.lowercase(Locale.ROOT).compareTo(b.name.lowercase(Locale.ROOT))
+                dirFactor * a.name.compareTo(b.name, ignoreCase = true)
             }
             SortField.DATE -> Comparator<FileEntry> { a, b ->
                 val cmp = dirFactor * a.lastModifiedMs.compareTo(b.lastModifiedMs)
-                if (cmp != 0) cmp else a.name.lowercase(Locale.ROOT).compareTo(b.name.lowercase(Locale.ROOT))
+                if (cmp != 0) cmp else a.name.compareTo(b.name, ignoreCase = true)
             }
             SortField.SIZE -> Comparator<FileEntry> { a, b ->
                 val cmp = dirFactor * a.sizeBytes.compareTo(b.sizeBytes)
-                if (cmp != 0) cmp else a.name.lowercase(Locale.ROOT).compareTo(b.name.lowercase(Locale.ROOT))
+                if (cmp != 0) cmp else a.name.compareTo(b.name, ignoreCase = true)
             }
         }
 

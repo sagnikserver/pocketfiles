@@ -43,6 +43,7 @@ import com.pocketfiles.explorer.zip.ZipPreviewResult
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ZipViewerScreen(
+    snackbarHostState: androidx.compose.material3.SnackbarHostState,
     zipName: String,
     previewState: ZipPreviewState,
     onBack: () -> Unit,
@@ -51,6 +52,7 @@ fun ZipViewerScreen(
     val successResult = previewState.result as? ZipPreviewResult.Success
 
     Scaffold(
+        snackbarHost = { androidx.compose.material3.SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -77,7 +79,7 @@ fun ZipViewerScreen(
                 ExtendedFloatingActionButton(
                     onClick = onExtractAll,
                     icon = { Icon(AppIcons.Unarchive, contentDescription = null) },
-                    text = { Text("Extract to...") }
+                    text = { Text("Extract all") }
                 )
             }
         }
@@ -186,20 +188,11 @@ private fun ZipEntryRow(entry: ZipEntryPreview) {
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = when {
-                entry.isUnsafePath -> Icons.Filled.Warning
-                entry.isDirectory -> AppIcons.Folder
-                else -> AppIcons.InsertDriveFile
-            },
-            contentDescription = null,
-            tint = when {
-                entry.isUnsafePath -> MaterialTheme.colorScheme.error
-                entry.isDirectory -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.size(26.dp)
-        )
+        if (entry.isUnsafePath) {
+            Icon(Icons.Filled.Warning, "Unsafe entry", Modifier.size(40.dp), tint = MaterialTheme.colorScheme.error)
+        } else {
+            FileBadge(null, folder = entry.isDirectory)
+        }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
