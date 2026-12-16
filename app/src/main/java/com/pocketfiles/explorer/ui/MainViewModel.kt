@@ -26,6 +26,8 @@ import com.pocketfiles.explorer.data.SimpleOpResult
 import com.pocketfiles.explorer.data.SortField
 import com.pocketfiles.explorer.data.ThemeMode
 import com.pocketfiles.explorer.data.TransferProgress
+import com.pocketfiles.explorer.data.TrashItem
+import com.pocketfiles.explorer.data.TrashRepository
 import com.pocketfiles.explorer.data.UnifiedStorageGateway
 import com.pocketfiles.explorer.updater.ApkVerifier
 import com.pocketfiles.explorer.updater.DownloadProgress
@@ -52,6 +54,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 sealed class ActiveScreen {
     data object Explorer : ActiveScreen()
     data object Settings : ActiveScreen()
+    data object Trash : ActiveScreen()
     data class ZipViewer(val zipEntry: FileEntry) : ActiveScreen()
 }
 
@@ -114,6 +117,8 @@ data class MainUiState(
     val showCreateFolderDialog: Boolean = false,
     val renameTarget: FileEntry? = null,
     val propertiesTarget: FileEntry? = null,
+    val trashItems: List<TrashItem> = emptyList(),
+    val trashBusy: Boolean = false,
     val deleteConfirmTargets: List<FileEntry> = emptyList(),
     val folderPicker: FolderPickerState? = null,
     val createZipNameTarget: Pair<String, BreadcrumbSegment>? = null,
@@ -139,6 +144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = AppPreferences(application)
     private val safRepo = SafFileRepository(application, prefs)
     private val localRepo = LocalFileRepository(application)
+    private val trash = TrashRepository(application, localRepo, safRepo)
     private val safZipRepo = SafZipRepository(application, safRepo)
     private val gateway = UnifiedStorageGateway(application, safRepo, localRepo, safZipRepo)
     private val updater = GitHubUpdater(application)
@@ -556,22 +562,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun confirmDelete() {
-        val treeKey = _uiState.value.currentTreeUri ?: return
-        val targets = _uiState.value.deleteConfirmTargets
-        if (targets.isEmpty()) return
-        _uiState.update { it.copy(deleteConfirmTargets = emptyList()) }
+        val state = _uiState.value
+        val tree = state.currentTreeUri ?: return
+        if (state.deleteConfirmTargets.isEmpty() || state.trashBusy) return
+        dismissDeleteConfirm()
+        runTrashAction {
+            val result = trash.move(state.deleteConfirmTargets, tree, state.breadcrumbs)
+            clearSelection()
+            reloadCurrentDirectory()
+            result
+        }
+    }
+
+    fun openTrash() {
+        _uiState.update { it.copy(screen = ActiveScreen.Trash) }
+        runTrashAction { null }
+    }
+
+    fun finishTrash(items: List<TrashItem>, restore: Boolean) {
+        runTrashAction { trash.finish(items, restore) }
+    }
+
+    private fun runTrashAction(action: suspend () -> String?) {
+        if (_uiState.value.trashBusy) return
+        _uiState.update { it.copy(trashBusy = true) }
         viewModelScope.launch {
-            when (val res = gateway.deleteEntries(treeKey, targets)) {
-                is SimpleOpResult.Success -> {
-                    clearSelection()
-                    _events.tryEmit(UiEvent.ShowMessage(res.message))
-                    reloadCurrentDirectory()
+            try {
+                val message = action()
+                if (_uiState.value.screen is ActiveScreen.Trash) {
+                    val items = trash.list()
+                    _uiState.update { it.copy(trashItems = items) }
                 }
-                is SimpleOpResult.Error -> {
-                    _events.tryEmit(UiEvent.ShowMessage(res.message))
-                    reloadCurrentDirectory()
-                }
-                is SimpleOpResult.Conflict -> Unit
+                if (message != null) _events.tryEmit(UiEvent.ShowMessage(message))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _events.tryEmit(UiEvent.ShowMessage("Could not access Trash. Check storage permissions."))
+            } finally {
+                _uiState.update { it.copy(trashBusy = false) }
             }
         }
     }

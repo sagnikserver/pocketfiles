@@ -115,7 +115,8 @@ class SafFileRepository(
 
     suspend fun listChildren(
         treeUri: Uri,
-        directoryDocId: String
+        directoryDocId: String,
+        includeTrash: Boolean = false
     ): FolderLoadResult = withContext(Dispatchers.IO) {
         try {
             val dirDocUri = buildDocumentUri(treeUri, directoryDocId)
@@ -141,6 +142,7 @@ class SafFileRepository(
                     coroutineContext.ensureActive()
                     val docId = if (idxId >= 0) cursor.getString(idxId) else continue
                     val name = (if (idxName >= 0) cursor.getString(idxName) else null) ?: continue
+                    if (!includeTrash && isTrashFolder(name)) continue
                     val mime = (if (idxMime >= 0) cursor.getString(idxMime) else null)
                         ?: "application/octet-stream"
                     val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
@@ -278,24 +280,6 @@ class SafFileRepository(
             }
         } catch (e: Exception) {
             SimpleOpResult.Error(e.message ?: "Rename failed.")
-        }
-    }
-
-    suspend fun deleteEntries(entries: List<FileEntry>): SimpleOpResult = withContext(Dispatchers.IO) {
-        var deleted = 0
-        var failed = 0
-        for (entry in entries) {
-            coroutineContext.ensureActive()
-            if (deleteSingleDocument(Uri.parse(entry.uriString))) {
-                deleted++
-            } else {
-                failed++
-            }
-        }
-        if (failed == 0) {
-            SimpleOpResult.Success("Deleted $deleted item(s)")
-        } else {
-            SimpleOpResult.Error("Deleted $deleted item(s), $failed could not be deleted.")
         }
     }
 

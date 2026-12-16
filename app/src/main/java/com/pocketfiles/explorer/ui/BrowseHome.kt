@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -52,7 +53,7 @@ private fun BadgeIcon(icon: ImageVector, tint: Color) {
 @Composable
 internal fun BrowseHome(
     hasAccess: Boolean, folders: List<GrantedFolder>,
-    onStorage: () -> Unit, onCategory: (FileCategory) -> Unit, onAdd: () -> Unit,
+    onStorage: () -> Unit, onCategory: (FileCategory) -> Unit, onTrash: () -> Unit, onAdd: () -> Unit,
     onOpen: (GrantedFolder) -> Unit, onForget: (GrantedFolder) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -116,6 +117,15 @@ internal fun BrowseHome(
                             Text("Tap to enable All files access", color = colors.primary, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
+                }
+            }
+        }
+        item {
+            Surface(onClick = onTrash, color = colors.surfaceContainerLow, shape = RoundedCornerShape(22.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    BadgeIcon(Icons.Filled.Delete, colors.secondary)
+                    Text("Trash", style = MaterialTheme.typography.titleMedium)
                 }
             }
         }

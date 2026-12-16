@@ -81,14 +81,6 @@ class UnifiedStorageGateway(
         }
     }
 
-    suspend fun deleteEntries(treeKey: String, entries: List<FileEntry>): SimpleOpResult {
-        return if (isLocalTree(treeKey)) {
-            localRepo.deleteEntries(entries)
-        } else {
-            safRepo.deleteEntries(entries)
-        }
-    }
-
     suspend fun copyOrMoveEntries(
         sources: List<FileEntry>,
         sourceTreeKey: String,

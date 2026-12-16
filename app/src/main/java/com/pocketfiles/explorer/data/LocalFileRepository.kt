@@ -104,6 +104,7 @@ class LocalFileRepository(private val context: Context) {
             val entries = ArrayList<FileEntry>(children.size)
             for (child in children) {
                 coroutineContext.ensureActive()
+                if (isTrashFolder(child.name)) continue
                 val isDir = child.isDirectory
                 val mime = if (isDir) {
                     "vnd.android.document/directory"
@@ -182,22 +183,6 @@ class LocalFileRepository(private val context: Context) {
                 SimpleOpResult.Error("Could not rename \"${entry.name}\".")
             }
         }
-
-    suspend fun deleteEntries(entries: List<FileEntry>): SimpleOpResult = withContext(Dispatchers.IO) {
-        var deleted = 0
-        var failed = 0
-        for (entry in entries) {
-            coroutineContext.ensureActive()
-            val f = File(entry.documentId)
-            val ok = if (f.isDirectory) f.deleteRecursively() else f.delete()
-            if (ok) deleted++ else failed++
-        }
-        if (failed == 0) {
-            SimpleOpResult.Success("Deleted $deleted item(s)")
-        } else {
-            SimpleOpResult.Error("Deleted $deleted item(s), $failed could not be deleted.")
-        }
-    }
 
     fun isDescendantPath(candidatePath: String, ancestorPath: String): Boolean {
         return try {

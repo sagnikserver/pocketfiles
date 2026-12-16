@@ -104,6 +104,7 @@ fun ExplorerScreen(
     onPropertiesClick: (FileEntry) -> Unit,
     onOpenExternallyClick: (FileEntry) -> Unit,
     onShowRestrictionsHelp: () -> Unit,
+    onOpenTrash: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val inFolder = state.currentTreeUri != null
@@ -236,7 +237,7 @@ fun ExplorerScreen(
                         )
                         ActionIconLabel(
                             icon = Icons.Filled.Delete,
-                            label = "Delete",
+                            label = "Trash",
                             tintError = true,
                             onClick = { onDeleteClick(chosen) }
                         )
@@ -252,7 +253,7 @@ fun ExplorerScreen(
         ) {
             if (!inFolder) {
                 BrowseHome(state.hasAllFilesAccess, state.grantedFolders, onOpenInternalStorage,
-                    onCategory, onAddFolder, onOpenGrantedFolder, onForgetGrantedFolder)
+                    onCategory, onOpenTrash, onAddFolder, onOpenGrantedFolder, onForgetGrantedFolder)
             } else {
                 if (state.category == null) {
                     BreadcrumbBar(state.breadcrumbs, onNavigateHome, onNavigateBreadcrumb)
@@ -566,7 +567,7 @@ private fun FileEntryRow(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                        text = { Text("Move to Trash") },
                         onClick = {
                             menuExpanded = false
                             onDelete()

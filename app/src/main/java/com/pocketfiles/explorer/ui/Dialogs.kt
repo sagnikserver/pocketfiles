@@ -124,9 +124,9 @@ fun DeleteConfirmDialog(
     onConfirm: () -> Unit
 ) {
     val summary = if (targets.size == 1) {
-        "Delete \"${targets.first().name}\"? This cannot be undone."
+        "Move \"${targets.first().name}\" to Trash? You can restore it later."
     } else {
-        "Delete ${targets.size} selected items? This cannot be undone."
+        "Move ${targets.size} selected items to Trash? You can restore them later."
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -137,11 +137,11 @@ fun DeleteConfirmDialog(
                 tint = MaterialTheme.colorScheme.error
             )
         },
-        title = { Text("Confirm deletion") },
+        title = { Text("Move to Trash") },
         text = { Text(summary) },
         confirmButton = {
             TextButton(onClick = onConfirm) {
-                Text("Delete", color = MaterialTheme.colorScheme.error)
+                Text("Move to Trash")
             }
         },
         dismissButton = {

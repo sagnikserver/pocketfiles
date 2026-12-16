@@ -40,6 +40,7 @@ import com.pocketfiles.explorer.ui.RenameDialog
 import com.pocketfiles.explorer.ui.RestrictionsHelpDialog
 import com.pocketfiles.explorer.ui.SettingsScreen
 import com.pocketfiles.explorer.ui.UiEvent
+import com.pocketfiles.explorer.ui.TrashScreen
 import com.pocketfiles.explorer.ui.UnknownAppsPermissionDialog
 import com.pocketfiles.explorer.ui.ZipViewerScreen
 import com.pocketfiles.explorer.ui.theme.PocketFilesTheme
@@ -227,9 +228,16 @@ class MainActivity : ComponentActivity() {
                             onPropertiesClick = { viewModel.setPropertiesTarget(it) },
                             onOpenExternallyClick = viewModel::openExternally,
                             onShowRestrictionsHelp = { viewModel.setShowRestrictionsHelp(true) },
+                            onOpenTrash = viewModel::openTrash,
                             onOpenSettings = viewModel::openSettings
                         )
                     }
+                    is ActiveScreen.Trash -> TrashScreen(
+                        entries = state.trashItems,
+                        snackbar = snackbarHostState,
+                        onBack = { viewModel.navigateUpOrHome() },
+                        onFinish = viewModel::finishTrash
+                    )
                     is ActiveScreen.ZipViewer -> {
                         ZipViewerScreen(
                             snackbarHostState = snackbarHostState,
@@ -314,6 +322,14 @@ class MainActivity : ComponentActivity() {
                     PropertiesDialog(
                         entry = target,
                         onDismiss = { viewModel.setPropertiesTarget(null) }
+                    )
+                }
+                if (state.trashBusy) {
+                    AlertDialog(
+                        onDismissRequest = {},
+                        title = { Text("Updating Trash…") },
+                        text = { androidx.compose.material3.LinearProgressIndicator() },
+                        confirmButton = {}
                     )
                 }
                 if (state.deleteConfirmTargets.isNotEmpty()) {

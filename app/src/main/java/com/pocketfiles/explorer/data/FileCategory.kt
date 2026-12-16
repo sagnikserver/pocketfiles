@@ -54,6 +54,7 @@ suspend fun LocalFileRepository.indexedFiles(
                 coroutineContext.ensureActive()
                 val path = cursor.getString(0) ?: continue
                 if (!path.startsWith(root) || "/../" in path) continue
+                if (path.contains("/.PocketFilesTrash-", ignoreCase = true)) continue
                 val file = File(path)
                 files.add(FileEntry(
                     documentId = path, uriString = Uri.fromFile(file).toString(), name = file.name,
