@@ -13,7 +13,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -65,13 +71,44 @@ class MainActivity : ComponentActivity() {
             val allFilesSettingsLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.StartActivityForResult()
             ) {
-                viewModel.refreshStorageAccess()
+                viewModel.onStorageAccessResult()
             }
 
             val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions()
             ) {
-                viewModel.refreshStorageAccess()
+                viewModel.onStorageAccessResult()
+            }
+
+            var showStoragePrompt by rememberSaveable {
+                mutableStateOf(!state.hasAllFilesAccess &&
+                    !getPreferences(MODE_PRIVATE).getBoolean("storagePromptSeen", false))
+            }
+            var showStorageHelp by rememberSaveable { mutableStateOf(false) }
+
+            fun dismissStoragePrompt() {
+                showStoragePrompt = false
+                getPreferences(MODE_PRIVATE).edit().putBoolean("storagePromptSeen", true).apply()
+            }
+
+            fun requestStorageAccess() {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                    legacyStoragePermissionLauncher.launch(
+                        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    )
+                    return
+                }
+                for (intent in listOf(viewModel.buildAllFilesAccessIntent(), viewModel.buildAllFilesFallbackIntent())) {
+                    try {
+                        allFilesSettingsLauncher.launch(intent)
+                        return
+                    } catch (_: ActivityNotFoundException) {
+                        // Some devices only provide the system-wide permission list.
+                    } catch (_: SecurityException) {
+                        // The device may restrict access to this settings screen.
+                    }
+                }
+                showStorageHelp = true
             }
 
             val unknownAppsLauncher = rememberLauncherForActivityResult(
@@ -126,22 +163,6 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
-                        is UiEvent.RequestAllFilesAccess -> {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                try {
-                                    allFilesSettingsLauncher.launch(viewModel.buildAllFilesAccessIntent())
-                                } catch (_: Exception) {
-                                    allFilesSettingsLauncher.launch(viewModel.buildAllFilesFallbackIntent())
-                                }
-                            } else {
-                                legacyStoragePermissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.READ_EXTERNAL_STORAGE,
-                                        Manifest.permission.WRITE_EXTERNAL_STORAGE
-                                    )
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -161,8 +182,10 @@ class MainActivity : ComponentActivity() {
                         ExplorerScreen(
                             state = state,
                             snackbarHostState = snackbarHostState,
-                            onOpenInternalStorage = viewModel::openInternalStorage,
-                            onRequestAllFilesAccess = viewModel::requestAllFilesAccess,
+                            onOpenInternalStorage = {
+                                if (state.hasAllFilesAccess) viewModel.openInternalStorage()
+                                else requestStorageAccess()
+                            },
                             onAddFolder = { folderPickerLauncher.launch(null) },
                             onOpenGrantedFolder = viewModel::openGrantedFolder,
                             onForgetGrantedFolder = viewModel::forgetGrantedFolder,
@@ -213,7 +236,7 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             onBack = viewModel::closeSettings,
                             onThemeChange = viewModel::setThemeMode,
-                            onRequestAllFilesAccess = viewModel::requestAllFilesAccess,
+                            onRequestAllFilesAccess = ::requestStorageAccess,
                             onForgetFolder = viewModel::forgetGrantedFolder,
                             onShowRestrictionsHelp = { viewModel.setShowRestrictionsHelp(true) },
                             onSaveGitHubRepo = viewModel::saveGitHubRepo,
@@ -223,6 +246,38 @@ class MainActivity : ComponentActivity() {
                             onRetryInstall = viewModel::retryInstallPendingApk
                         )
                     }
+                }
+
+                if (showStoragePrompt && !state.hasAllFilesAccess) {
+                    AlertDialog(
+                        onDismissRequest = ::dismissStoragePrompt,
+                        title = { Text("Browse internal storage?") },
+                        text = {
+                            Text(
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                                    "To browse and manage shared files across folders, enable All files access for PocketFiles in Android Settings. You can also choose individual folders with Add folder."
+                                else
+                                    "Allow PocketFiles to read and manage files in shared storage, or use Add folder to choose individual folders."
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                dismissStoragePrompt()
+                                requestStorageAccess()
+                            }) { Text(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "Open settings" else "Continue") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = ::dismissStoragePrompt) { Text("Not now") }
+                        }
+                    )
+                }
+                if (showStorageHelp) {
+                    AlertDialog(
+                        onDismissRequest = { showStorageHelp = false },
+                        title = { Text("Couldn’t open Android Settings") },
+                        text = { Text("Search Android Settings for All files access and enable PocketFiles, or use Add folder to select individual folders.") },
+                        confirmButton = { TextButton(onClick = { showStorageHelp = false }) { Text("OK") } }
+                    )
                 }
 
                 // Shared modal dialogs
@@ -260,7 +315,10 @@ class MainActivity : ComponentActivity() {
                         state = picker,
                         hasAllFilesAccess = state.hasAllFilesAccess,
                         grantedFolders = state.grantedFolders,
-                        onSelectInternalStorage = viewModel::openPickerInternalStorage,
+                        onSelectInternalStorage = {
+                            if (state.hasAllFilesAccess) viewModel.openPickerInternalStorage()
+                            else requestStorageAccess()
+                        },
                         onPickSystemFolder = { folderPickerLauncher.launch(null) },
                         onSelectRoot = viewModel::openPickerTree,
                         onOpenSubfolder = viewModel::openPickerSubfolder,

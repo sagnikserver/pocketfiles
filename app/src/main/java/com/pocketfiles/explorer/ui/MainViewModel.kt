@@ -83,7 +83,6 @@ sealed class UiEvent {
     data class OpenFileExternally(val uri: Uri, val mimeType: String) : UiEvent()
     data class ShareFiles(val uris: List<Uri>, val mimeTypes: List<String>) : UiEvent()
     data class LaunchSystemInstaller(val apkFilePath: String) : UiEvent()
-    data object RequestAllFilesAccess : UiEvent()
 }
 
 data class MainUiState(
@@ -171,19 +170,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshStorageAccess() {
         val hasAll = gateway.hasAllFilesAccess()
+        _uiState.update { it.copy(hasAllFilesAccess = hasAll) }
         viewModelScope.launch {
             val folders = safRepo.getGrantedFolders()
             _uiState.update {
                 it.copy(
-                    hasAllFilesAccess = hasAll,
                     grantedFolders = folders
                 )
             }
         }
     }
 
-    fun requestAllFilesAccess() {
-        _events.tryEmit(UiEvent.RequestAllFilesAccess)
+    fun onStorageAccessResult() {
+        refreshStorageAccess()
+        val state = _uiState.value
+        if (!state.hasAllFilesAccess || state.screen !is ActiveScreen.Explorer) return
+        if (state.folderPicker != null) openPickerInternalStorage() else openInternalStorage()
     }
 
     fun buildAllFilesAccessIntent() = gateway.buildAllFilesAccessIntent()
@@ -192,7 +194,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openInternalStorage() {
         if (!gateway.hasAllFilesAccess()) {
-            requestAllFilesAccess()
+            refreshStorageAccess()
             return
         }
         val rootPath = gateway.internalStorageRootPath()
@@ -614,7 +616,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openPickerInternalStorage() {
         if (!gateway.hasAllFilesAccess()) {
-            requestAllFilesAccess()
+            refreshStorageAccess()
             return
         }
         val rootPath = gateway.internalStorageRootPath()

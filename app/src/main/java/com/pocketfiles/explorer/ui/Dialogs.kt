@@ -331,21 +331,19 @@ fun FolderPickerDialog(
                     }
                 } else if (state.currentTreeUri == null) {
                     LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
-                        if (hasAllFilesAccess) {
-                            item(key = "internal_storage_root") {
-                                ListItem(
-                                    headlineContent = { Text("Internal Storage", fontWeight = FontWeight.Medium) },
-                                    supportingContent = { Text("All files access enabled") },
-                                    leadingContent = {
-                                        Icon(
-                                            AppIcons.Folder,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.secondary
-                                        )
-                                    },
-                                    modifier = Modifier.clickable { onSelectInternalStorage() }
-                                )
-                            }
+                        item(key = "internal_storage_root") {
+                            ListItem(
+                                headlineContent = { Text("Internal Storage", fontWeight = FontWeight.Medium) },
+                                supportingContent = { Text(if (hasAllFilesAccess) "All files access enabled" else "Tap to enable storage access") },
+                                leadingContent = {
+                                    Icon(
+                                        AppIcons.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                },
+                                modifier = Modifier.clickable { onSelectInternalStorage() }
+                            )
                         }
                         items(grantedFolders, key = { it.uriString }) { folder ->
                             ListItem(

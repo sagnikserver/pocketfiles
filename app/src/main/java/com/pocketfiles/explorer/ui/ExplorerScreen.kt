@@ -78,7 +78,6 @@ fun ExplorerScreen(
     state: MainUiState,
     snackbarHostState: SnackbarHostState,
     onOpenInternalStorage: () -> Unit,
-    onRequestAllFilesAccess: () -> Unit,
     onAddFolder: () -> Unit,
     onOpenGrantedFolder: (GrantedFolder) -> Unit,
     onForgetGrantedFolder: (GrantedFolder) -> Unit,
@@ -254,7 +253,6 @@ fun ExplorerScreen(
                     hasAllFilesAccess = state.hasAllFilesAccess,
                     folders = state.grantedFolders,
                     onOpenInternalStorage = onOpenInternalStorage,
-                    onRequestAllFilesAccess = onRequestAllFilesAccess,
                     onAddFolder = onAddFolder,
                     onOpenFolder = onOpenGrantedFolder,
                     onForgetFolder = onForgetGrantedFolder,
@@ -365,7 +363,6 @@ private fun GrantedFoldersHome(
     hasAllFilesAccess: Boolean,
     folders: List<GrantedFolder>,
     onOpenInternalStorage: () -> Unit,
-    onRequestAllFilesAccess: () -> Unit,
     onAddFolder: () -> Unit,
     onOpenFolder: (GrantedFolder) -> Unit,
     onForgetFolder: (GrantedFolder) -> Unit,
@@ -383,9 +380,7 @@ private fun GrantedFoldersHome(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .let { base ->
-                        if (hasAllFilesAccess) base.clickable { onOpenInternalStorage() } else base
-                    }
+                    .clickable(onClick = onOpenInternalStorage)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -418,7 +413,7 @@ private fun GrantedFoldersHome(
                                 Text("Browse Internal Storage")
                             }
                         } else {
-                            Button(onClick = onRequestAllFilesAccess) {
+                            Button(onClick = onOpenInternalStorage) {
                                 Text("Enable All files access")
                             }
                         }
